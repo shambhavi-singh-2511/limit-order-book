@@ -1,22 +1,35 @@
 # Design notes
 
-Fill this in as you build. Interviewers will ask about exactly these points.
+## Scope
+A limit order book in C++20. Currently supports resting limit orders, cancel by id, and best bid/ask and per-level volume queries. Matching and benchmarks are planned and not yet implemented.
 
 ## Data structures
-- Price levels per side: _what container, why, cost of best-price lookup / insert / erase_
-- Orders within a level: _what container, why FIFO is preserved_
-- Order id lookup: _what container, how cancel reaches the order in O(1)_
+
+**Price levels (per side).** Each side is a `std::map` keyed by price. Bids use `std::greater<Price>` so `begin()` is always the highest bid. Asks use the default ordering so `begin()` is the lowest ask. Reading the best price is O(1). Inserting a new level or erasing one is O(log n) in the number of distinct price levels.
+
+**Orders within a level.** Each level holds a `std::list<Order>` plus a running `total_qty`. New orders are appended at the back, so the front is the oldest order. This gives first-in-first-out (time priority) at a price, which matching will need. A list is used because erasing a node does not invalidate iterators to other nodes.
+
+**Cancel by id.** A `std::unordered_map<OrderId, Locator>` maps each live order id to its side, price and list iterator. Cancel looks the id up, jumps straight to the order in its list and erases it, so it does not scan the book. Average cost is O(1) for the id lookup and list erase, plus O(log n) to find the price level.
 
 ## Invariants
-- _e.g. no empty price level is ever kept; every live id appears exactly once_
+- Every live order id appears in the id map exactly once.
+- Every id in the map points to an order that exists in a non-empty price level.
+- Empty price levels are erased immediately, so `best_bid()` and `best_ask()` are always correct.
+- `total_qty` of a level equals the sum of the quantities in its list.
+- Prices are integer ticks, never floating point, to avoid rounding errors.
 
-## Matching rules (milestone 3)
-- Price-time priority
-- Trades execute at the resting order's price
-- Partial fills, market orders
+## Behaviour
+- `add_limit` rejects zero quantity and ids that are already live.
+- `cancel` returns false for unknown or already-cancelled ids.
+- Ids can be reused after the order is cancelled.
+- Orders currently only rest in the book. Crossing orders are not matched yet.
 
-## Known limitations / what I would change at scale
-- _e.g. node-based containers hurt cache locality; flat array of levels over a bounded price range; pooled allocation_
+## Known limitations and what I would change at scale
+- `std::map` and `std::list` are node-based, so every order and level is a separate allocation and the data is scattered in memory. This hurts cache locality and adds allocator cost.
+- A faster design would store price levels in a flat array indexed by price over a bounded range, and keep orders in a pooled or arena allocator with intrusive links.
+- `unordered_map` hashing is another source of latency. A preallocated array indexed by order id is an option if ids are dense.
+- The book is single-threaded. A real system would also need to consider sequencing and thread safety.
 
-## Benchmarks (milestone 5)
-- Hardware, compiler, flags, workload, results. Only numbers you measured.
+## Planned next
+- Price-time priority matching (limit and market orders, partial fills, trades at the resting price).
+- A benchmark harness with a seeded order flow, reporting p50, p99 and p99.9 latency and throughput, with hardware and compiler noted.
