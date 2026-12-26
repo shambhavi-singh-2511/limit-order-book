@@ -35,8 +35,26 @@ Quantity OrderBook::volume_at(Side side, Price price) const {
     return it == asks_.end() ? 0 : it->second.total_qty;
 }
 
-bool OrderBook::cancel(OrderId) {
-    return false;  // TODO(you)
+bool OrderBook::cancel(OrderId id) {
+    auto found = index_.find(id);
+    if (found == index_.end()) return false;
+
+    Locator loc = found->second;
+
+    if (loc.side == Side::Buy) {
+        auto level = bids_.find(loc.price);
+        level->second.total_qty -= loc.it->qty;
+        level->second.orders.erase(loc.it);
+        if (level->second.orders.empty()) bids_.erase(level);
+    } else {
+        auto level = asks_.find(loc.price);
+        level->second.total_qty -= loc.it->qty;
+        level->second.orders.erase(loc.it);
+        if (level->second.orders.empty()) asks_.erase(level);
+    }
+
+    index_.erase(found);
+    return true;
 }
 
 }  // namespace lob
